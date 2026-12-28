@@ -31,6 +31,7 @@ public class MainActivity extends Activity {
     private boolean atHome;
     private int turn;
     private boolean mute;
+    private FrameLayout layers;
     private FrameLayout frame;
     private ImageView picture;
     private android.graphics.Bitmap output;
@@ -251,8 +252,23 @@ public class MainActivity extends Activity {
                         "English - Poppins"}) {
             @Override
             public View getView(int pos, View old, android.view.ViewGroup parent) {
-                TextView t = (TextView) super.getView(pos, old, parent);
+                return mark((TextView) super.getView(pos, old, parent), pos);
+            }
+
+            @Override
+            public View getDropDownView(int pos, View old, android.view.ViewGroup parent) {
+                return mark((TextView) super.getDropDownView(pos, old, parent), pos);
+            }
+
+            private View mark(TextView t, int pos) {
+                String icon = "";
+                if (pos > 0) {
+                    icon = new File(getFilesDir(), fontPaths[pos].replace('/', '_')).exists()
+                            ? "  ✓" : "  ⬇";
+                }
+                t.setText(getItem(pos) + icon);
                 t.setTextColor(0xFF000000);
+                t.setBackgroundColor(0xFFDDDDEE);
                 return t;
             }
         });
@@ -352,6 +368,7 @@ public class MainActivity extends Activity {
         sticker.setGravity(android.view.Gravity.CENTER);
         screen.addView(sticker, new FrameLayout.LayoutParams(-1, -1));
         final FrameLayout stage = screen;
+        layers = screen;
         final String[] emoji = {"", "😀", "😂", "😍", "🔥", "❤️", "⭐"};
         final int[] back = {0xFF222222, 0xFF000000, 0xFFFFFFFF, 0xFF1565C0, 0xFF6A1B9A};
         final int[] next = {0, 0};
@@ -446,6 +463,99 @@ public class MainActivity extends Activity {
         b.setOnClickListener(click);
         row.addView(b);
         return b;
+    }
+
+    private void askSave() {
+        cut.setEnabled(true);
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("video/mp4");
+        i.putExtra(Intent.EXTRA_TITLE, "clip.mp4");
+        startActivityForResult(i, SAVE);
+    }
+
+    // draws the text, sticker and filters into the video (Media3)
+    private void burn() {
+        boolean needed = false;
+        for (int i = 1; i < layers.getChildCount(); i++) {
+            View v = layers.getChildAt(i);
+            if (v instanceof TextView) {
+                needed |= ((TextView) v).getText().length() > 0;
+            } else {
+                needed |= v.getBackground() != null;
+            }
+        }
+        if (!needed) {
+            askSave();
+            return;
+        }
+        try {
+            MediaMetadataRetriever r = new MediaMetadataRetriever();
+            r.setDataSource(temp.getAbsolutePath());
+            int w = Integer.parseInt(r.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+            int h = Integer.parseInt(r.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+            String rot = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+            r.release();
+            if ("90".equals(rot) || "270".equals(rot)) {
+                int t = w;
+                w = h;
+                h = t;
+            }
+
+            android.graphics.Bitmap picture = android.graphics.Bitmap.createBitmap(
+                    w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas canvas = new android.graphics.Canvas(picture);
+            canvas.scale(w / (float) video.getWidth(), h / (float) video.getHeight());
+            canvas.translate(-video.getLeft(), -video.getTop());
+            for (int i = 1; i < layers.getChildCount(); i++) {
+                View v = layers.getChildAt(i);
+                canvas.save();
+                canvas.translate(v.getLeft(), v.getTop());
+                v.draw(canvas);
+                canvas.restore();
+            }
+
+            androidx.media3.effect.TextureOverlay mark =
+                    androidx.media3.effect.BitmapOverlay.createStaticBitmapOverlay(picture);
+            androidx.media3.common.Effect effect = new androidx.media3.effect.OverlayEffect(
+                    com.google.common.collect.ImmutableList.of(mark));
+            androidx.media3.transformer.Effects effects = new androidx.media3.transformer.Effects(
+                    com.google.common.collect.ImmutableList
+                            .<androidx.media3.common.audio.AudioProcessor>of(),
+                    com.google.common.collect.ImmutableList.of(effect));
+            androidx.media3.transformer.EditedMediaItem item =
+                    new androidx.media3.transformer.EditedMediaItem.Builder(
+                            androidx.media3.common.MediaItem.fromUri(Uri.fromFile(temp)))
+                            .setEffects(effects)
+                            .build();
+
+            final File done = new File(getCacheDir(), "final.mp4");
+            done.delete();
+            status.setText("متن او فلټر ثبتېږي...");
+            cut.setEnabled(false);
+            new androidx.media3.transformer.Transformer.Builder(this)
+                    .addListener(new androidx.media3.transformer.Transformer.Listener() {
+                        @Override
+                        public void onCompleted(androidx.media3.transformer.Composition c,
+                                androidx.media3.transformer.ExportResult result) {
+                            temp = done;
+                            askSave();
+                        }
+
+                        @Override
+                        public void onError(androidx.media3.transformer.Composition c,
+                                androidx.media3.transformer.ExportResult result,
+                                androidx.media3.transformer.ExportException e) {
+                            show("تېروتنه: " + e.getErrorCodeName());
+                        }
+                    })
+                    .build()
+                    .start(item, done.getAbsolutePath());
+        } catch (Exception e) {
+            show("تېروتنه: " + e.getMessage());
+        }
     }
 
     private void freeze() {
@@ -618,31 +728,32 @@ public class MainActivity extends Activity {
         }
     }
 
+    private final String[] fontPaths = {"",
+            "lalezar/Lalezar-Regular.ttf",
+            "gulzar/Gulzar-Regular.ttf",
+            "mirza/Mirza-Regular.ttf",
+            "vazirmatn/Vazirmatn%5Bwght%5D.ttf",
+            "markazitext/MarkaziText%5Bwght%5D.ttf",
+            "harmattan/Harmattan-Regular.ttf",
+            "amiri/Amiri-Regular.ttf",
+            "lateef/Lateef-Regular.ttf",
+            "scheherazadenew/ScheherazadeNew-Regular.ttf",
+            "arefruqaa/ArefRuqaa-Regular.ttf",
+            "katibeh/Katibeh-Regular.ttf",
+            "rakkas/Rakkas-Regular.ttf",
+            "lobster/Lobster-Regular.ttf",
+            "pacifico/Pacifico-Regular.ttf",
+            "bebasneue/BebasNeue-Regular.ttf",
+            "anton/Anton-Regular.ttf",
+            "righteous/Righteous-Regular.ttf",
+            "poppins/Poppins-Regular.ttf"};
+
     private void setFont(final TextView target, final int pos) {
         if (pos == 0) {
             target.setTypeface(android.graphics.Typeface.DEFAULT);
             return;
         }
-        final String[] paths = {"",
-                "lalezar/Lalezar-Regular.ttf",
-                "gulzar/Gulzar-Regular.ttf",
-                "mirza/Mirza-Regular.ttf",
-                "vazirmatn/Vazirmatn%5Bwght%5D.ttf",
-                "markazitext/MarkaziText%5Bwght%5D.ttf",
-                "harmattan/Harmattan-Regular.ttf",
-                "amiri/Amiri-Regular.ttf",
-                "lateef/Lateef-Regular.ttf",
-                "scheherazadenew/ScheherazadeNew-Regular.ttf",
-                "arefruqaa/ArefRuqaa-Regular.ttf",
-                "katibeh/Katibeh-Regular.ttf",
-                "rakkas/Rakkas-Regular.ttf",
-                "lobster/Lobster-Regular.ttf",
-                "pacifico/Pacifico-Regular.ttf",
-                "bebasneue/BebasNeue-Regular.ttf",
-                "anton/Anton-Regular.ttf",
-                "righteous/Righteous-Regular.ttf",
-                "poppins/Poppins-Regular.ttf"};
-        final File font = new File(getFilesDir(), paths[pos].replace('/', '_'));
+        final File font = new File(getFilesDir(), fontPaths[pos].replace('/', '_'));
         if (font.exists()) {
             target.setTypeface(android.graphics.Typeface.createFromFile(font));
             return;
@@ -652,9 +763,12 @@ public class MainActivity extends Activity {
             public void run() {
                 try {
                     java.net.URL url = new java.net.URL(
-                            "https://github.com/google/fonts/raw/main/ofl/" + paths[pos]);
+                            "https://raw.githubusercontent.com/google/fonts/main/ofl/" + fontPaths[pos]);
                     File part = new File(getFilesDir(), "font" + pos + ".part");
-                    InputStream in = url.openStream();
+                    java.net.URLConnection link = url.openConnection();
+                    link.setConnectTimeout(30000);
+                    link.setReadTimeout(30000);
+                    InputStream in = link.getInputStream();
                     OutputStream out = new FileOutputStream(part);
                     byte[] b = new byte[65536];
                     int n;
@@ -669,7 +783,7 @@ public class MainActivity extends Activity {
                         }
                     });
                 } catch (Exception e) {
-                    show("فونټ ډاونلوډ نه شو، نټ وګورئ");
+                    show("فونټ ډاونلوډ نه شو: " + e.getClass().getSimpleName());
                 }
             }
         }).start();
@@ -787,12 +901,7 @@ public class MainActivity extends Activity {
                     trim(input, temp.getAbsolutePath(), from, to, speed);
                     runOnUiThread(new Runnable() {
                         public void run() {
-                            cut.setEnabled(true);
-                            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                            i.addCategory(Intent.CATEGORY_OPENABLE);
-                            i.setType("video/mp4");
-                            i.putExtra(Intent.EXTRA_TITLE, "clip.mp4");
-                            startActivityForResult(i, SAVE);
+                            burn();
                         }
                     });
                 } catch (Exception e) {
